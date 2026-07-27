@@ -7,7 +7,7 @@ from pydantic import BaseModel, EmailStr, Field
 
 #用户注册请求
 class UserRegister(BaseModel):
-    username: str = Field(..., min_length=3, max_length=50, description="用户名，3-50个字符")
+    username: str = Field(..., min_length=3, max_length=50, pattern=r"^[a-zA-Z0-9_]+$", description="用户名，3-50个字符，仅支持字母、数字和下划线")
     email: EmailStr = Field(..., description="邮箱地址")
     password: str = Field(..., min_length=6, max_length=100, description="密码，至少6个字符")
 
@@ -37,7 +37,7 @@ class TokenResponse(BaseModel):
 #发送消息请求
 class ChatMessageRequest(BaseModel):
     question: str = Field(..., min_length=1, description="用户问题")
-    model_name: str = Field(default="deepseek-ai/DeepSeek-V4-Pro", description="模型名称")
+    model_name: str = Field(default="mock", description="模型名称")
     conversation_id: Optional[str] = Field(None, max_length=36, description="会话UUID，为空则创建新会话")
     parent_id: Optional[int] = Field(None, description="上一条问答ID，用于构建上下文链")
 
@@ -57,7 +57,7 @@ class ChatMessageResponse(BaseModel):
 #创建会话请求
 class ConversationCreateRequest(BaseModel):
     title: Optional[str] = Field(None, max_length=100, description="会话标题，为空则自动生成")
-    model_name: str = Field(default="deepseek-ai/DeepSeek-V4-Pro", description="默认模型名称")
+    model_name: str = Field(default="mock", description="默认模型名称")
 
 #会话详情响应
 class ConversationResponse(BaseModel):

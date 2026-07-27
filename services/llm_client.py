@@ -21,6 +21,12 @@ class LLMResult:
 class LLMClient:
     def __init__(self):
         self.available_models: Dict[str, Dict[str, str]] = {
+            "mock": {
+                "provider": "mock",
+                "description": "Mock 模型 - 返回用户提问内容，用于测试",
+                "base_url": "",
+                "api_key": "",
+            },
             "deepseek-ai/DeepSeek-V4-Pro": {
                 "provider": "siliconflow",
                 "description": "硅基流动 - DeepSeek-V4-Pro 模型",
@@ -65,7 +71,7 @@ class LLMClient:
     def chat(
         self,
         question: str,
-        model_name: str = "deepseek-ai/DeepSeek-V4-Pro",
+        model_name: str = "mock",
         image_url: Optional[str] = None,
         history: Optional[List[Dict[str, str]]] = None,
     ) -> LLMResult:
@@ -73,7 +79,7 @@ class LLMClient:
 
         Args:
             question: 用户问题
-            model_name: 模型名称，默认 deepseek-ai/DeepSeek-V4-Pro
+            model_name: 模型名称，默认 mock
             image_url: 图片URL，用于多模态识别，可选
             history: 历史对话上下文，可选，格式为 [{"role": "user", "content": "..."}]
 
@@ -90,6 +96,16 @@ class LLMClient:
                 latency_ms=latency_ms,
                 status="failed",
                 error_message=f"Model {model_name} not found",
+            )
+
+        if model_config["provider"] == "mock":
+            latency_ms = int((time.time() - start_time) * 1000)
+            return LLMResult(
+                answer=question,
+                latency_ms=latency_ms,
+                status="success",
+                request_body=json.dumps({"question": question}),
+                response_body=json.dumps({"answer": question}),
             )
 
         if not model_config["api_key"]:
