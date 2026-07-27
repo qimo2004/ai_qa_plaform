@@ -1,6 +1,7 @@
 from datetime import datetime
 from typing import Optional, List
 
+from core.config import settings
 from pydantic import BaseModel, EmailStr, Field
 
 ##用户认证模块
@@ -37,9 +38,10 @@ class TokenResponse(BaseModel):
 #发送消息请求
 class ChatMessageRequest(BaseModel):
     question: str = Field(..., min_length=1, description="用户问题")
-    model_name: str = Field(default="mock", description="模型名称")
+    model_name: str = Field(default=settings.default_model, description="模型名称")
     conversation_id: Optional[str] = Field(None, max_length=36, description="会话UUID，为空则创建新会话")
     parent_id: Optional[int] = Field(None, description="上一条问答ID，用于构建上下文链")
+    image_url: Optional[str] = Field(None, max_length=500, description="图片路径，用于多模态识别")
 
 #消息响应
 class ChatMessageResponse(BaseModel):
@@ -47,7 +49,7 @@ class ChatMessageResponse(BaseModel):
     conversation_id: str = Field(..., description="会话UUID")
     model_name: str = Field(..., description="使用的模型名称")
     question: str = Field(..., description="用户问题")
-    answer: str = Field(..., description="AI回答")
+    answer: Optional[str] = Field(None, description="AI回答（可能为None，如占位记录）")
     image_url: Optional[str] = Field(None, description="图片路径")
     created_at: datetime = Field(..., description="创建时间")
 
@@ -57,7 +59,7 @@ class ChatMessageResponse(BaseModel):
 #创建会话请求
 class ConversationCreateRequest(BaseModel):
     title: Optional[str] = Field(None, max_length=100, description="会话标题，为空则自动生成")
-    model_name: str = Field(default="mock", description="默认模型名称")
+    model_name: str = Field(default=settings.default_model, description="默认模型名称")
 
 #会话详情响应
 class ConversationResponse(BaseModel):
@@ -65,7 +67,7 @@ class ConversationResponse(BaseModel):
     conversation_id: str = Field(..., description="会话UUID")
     model_name: str = Field(..., description="使用的模型名称")
     question: str = Field(..., description="用户问题")
-    answer: str = Field(..., description="AI回答")
+    answer: Optional[str] = Field(None, description="AI回答")
     created_at: datetime = Field(..., description="创建时间")
     updated_at: datetime = Field(..., description="更新时间")
 

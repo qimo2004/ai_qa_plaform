@@ -4,6 +4,7 @@ from typing import Dict, List, Optional
 from sqlalchemy import and_
 from sqlalchemy.orm import Session
 
+from core.config import settings
 from models.conversation import APILog, ChatSession, User
 from services.llm_client import LLMClient
 
@@ -18,7 +19,7 @@ class ChatService:
         db: Session,
         user_id: int,
         question: str,
-        model_name: str = "mock",
+        model_name: str = settings.default_model,
         conversation_id: Optional[str] = None,
         parent_id: Optional[int] = None,
         image_url: Optional[str] = None,
@@ -97,11 +98,22 @@ class ChatService:
         self,
         db: Session,
         user_id: int,
-        model_name: str = "mock",
+        model_name: str = settings.default_model,
     ) -> str:
         user = db.get(User, user_id)
         if not user:
             raise ValueError(f"用户不存在: {user_id}")
 
         conversation_id = str(uuid.uuid4())
+        # 创建占位记录，使会话在数据库中可见
+        session = ChatSession(
+            user_id=user_id,
+            conversation_id=conversation_id,
+            model_name=model_name,
+            question="",
+            answer=None,
+        )
+        db.add(session)
+        db.commit()
+        db.refresh(session)
         return conversation_id

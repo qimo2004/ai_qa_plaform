@@ -1,0 +1,250 @@
+.message-group {
+  margin-bottom: 24px;
+  animation: fadeInUp 0.3s ease-out;
+}
+
+.message {
+  display: flex;
+  margin-bottom: 16px;
+}
+
+/* ---- 用户消息 ---- */
+.user-message {
+  justify-content: flex-end;
+  flex-direction: column;
+  align-items: flex-end;
+}
+
+.user-message .message-content {
+  background: var(--primary-gradient);
+  color: #fff;
+  border-radius: 16px 16px 4px 16px;
+  max-width: 70%;
+  padding: 12px 16px;
+  line-height: 1.6;
+  font-size: 14px;
+  box-shadow: 0 2px 8px rgba(108, 92, 231, 0.15);
+  position: relative;
+}
+
+.user-message .message-time {
+  text-align: right;
+  color: var(--text-muted);
+  font-size: 12px;
+  margin-top: 4px;
+  padding-right: 4px;
+}
+
+/* ---- AI 消息 ---- */
+.ai-message {
+  justify-content: flex-start;
+  gap: 12px;
+}
+
+.message-avatar {
+  width: 34px;
+  height: 34px;
+  min-width: 34px;
+  background: var(--primary-gradient);
+  border-radius: var(--radius-full);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 12px;
+  font-weight: 600;
+  color: #fff;
+  flex-shrink: 0;
+  box-shadow: 0 2px 8px rgba(108, 92, 231, 0.2);
+}
+
+.message-body {
+  max-width: calc(70% - 46px);
+  min-width: 0;
+}
+
+.ai-message .message-content {
+  background: var(--bg-muted);
+  color: var(--text-primary);
+  border-radius: 16px 16px 16px 4px;
+  padding: 12px 16px;
+  line-height: 1.6;
+  font-size: 14px;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.message-footer {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 4px;
+  padding-left: 4px;
+}
+
+.message-model {
+  font-size: 11px;
+  color: var(--primary);
+  background: var(--primary-light);
+  padding: 2px 6px;
+  border-radius: 4px;
+}
+
+.ai-message .message-time {
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+/* ---- 图片 ---- */
+.bubble-image {
+  margin-bottom: 8px;
+}
+
+.bubble-image img {
+  max-width: 100%;
+  max-height: 300px;
+  border-radius: var(--radius-sm);
+  border: 1px solid #e0e0e8;
+  cursor: zoom-in;
+  transition: transform 0.2s, opacity 0.2s;
+}
+
+.bubble-image img:hover {
+  opacity: 0.85;
+  transform: scale(1.01);
+}
+
+.user-image {
+  text-align: right;
+  margin-bottom: 4px;
+}
+
+.user-image img {
+  max-height: 150px;
+  max-width: 200px;
+  border-radius: var(--radius-sm);
+}
+
+.ai-message .bubble-image img {
+  max-height: 300px;
+}
+
+/* ---- AI 加载动画 ---- */
+.message-loading {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  animation: fadeInUp 0.3s ease-out;
+}
+
+.message-loading .message-content {
+  background: var(--bg-muted);
+  border-radius: 16px 16px 16px 4px;
+  padding: 16px 20px;
+}
+
+.typing-indicator {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+
+.typing-indicator span {
+  width: 8px;
+  height: 8px;
+  background: var(--primary);
+  border-radius: var(--radius-full);
+  animation: typingBounce 1.4s ease-in-out infinite;
+}
+
+.typing-indicator span:nth-child(2) { animation-delay: 0.2s; }
+.typing-indicator span:nth-child(3) { animation-delay: 0.4s; }
+
+@keyframes typingBounce {
+  0%, 60%, 100% { transform: translateY(0); opacity: 0.4; }
+  30% { transform: translateY(-6px); opacity: 1; }
+}
+
+/* ---- Markdown 样式 ---- */
+.ai-message .message-content h1,
+.ai-message .message-content h2,
+.ai-message .message-content h3 {
+  margin: 12px 0 6px;
+  color: var(--text-primary);
+}
+
+.ai-message .message-content h1 { font-size: 18px; }
+.ai-message .message-content h2 { font-size: 16px; }
+.ai-message .message-content h3 { font-size: 15px; }
+
+.ai-message .message-content p { margin: 4px 0; line-height: 1.6; }
+.ai-message .message-content .md-line { margin: 2px 0; }
+
+.ai-message .message-content code.inline-code {
+  background: #e8e8f0;
+  padding: 1px 6px;
+  border-radius: 4px;
+  font-size: 13px;
+  font-family: 'Consolas', 'Courier New', monospace;
+}
+
+/* ---- 代码块 ---- */
+.ai-message .message-content pre.code-block {
+  background: #1e1e2e;
+  color: #e0e0f0;
+  border-radius: var(--radius-sm);
+  overflow-x: auto;
+  margin: 8px 0;
+  font-size: 13px;
+  line-height: 1.5;
+  position: relative;
+  border: 1px solid rgba(255,255,255,0.06);
+}
+
+.code-block-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 12px;
+  background: rgba(255,255,255,0.04);
+  border-bottom: 1px solid rgba(255,255,255,0.06);
+  border-radius: 8px 8px 0 0;
+}
+
+.code-lang {
+  font-size: 11px;
+  color: #888;
+  text-transform: lowercase;
+}
+
+.code-copy-btn {
+  background: transparent;
+  border: 1px solid rgba(255,255,255,0.12);
+  color: #aaa;
+  padding: 2px 10px;
+  border-radius: 4px;
+  font-size: 11px;
+  cursor: pointer;
+  transition: all 0.15s;
+}
+
+.code-copy-btn:hover {
+  border-color: rgba(255,255,255,0.3);
+  color: #fff;
+  background: rgba(255,255,255,0.06);
+}
+
+.code-copy-btn.copied {
+  border-color: var(--success);
+  color: var(--success);
+  background: rgba(46, 213, 115, 0.1);
+}
+
+.ai-message .message-content pre code {
+  display: block;
+  padding: 12px 16px;
+  font-family: 'Consolas', 'Courier New', monospace;
+}
+
+.ai-message .message-content pre.code-block:not(:has(.code-block-header)) code {
+  padding: 12px 16px;
+}

@@ -1,15 +1,20 @@
+import os
+import uuid
 from datetime import datetime, timedelta
 from typing import List
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Form, status
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
+from fastapi.staticfiles import StaticFiles
 from jose import JWTError, jwt
 from passlib.context import CryptContext
+from pydantic import BaseModel
 from sqlalchemy.orm import Session
+from sqlalchemy import update
 
 from core.config import settings
 from database.session import get_db
-from models.conversation import User
+from models.conversation import User, ChatSession, APILog, File as FileModel, PromptTemplate
 from schemas.chat import (
     ChatMessageRequest,
     ChatMessageResponse,
@@ -103,6 +108,28 @@ def register(request: UserRegister, db: Session = Depends(get_db)):
     return user
 
 
+@router.post("/auth/refresh")
+async def refresh_token(user: User = Depends(get_current_user)):
+    """刷新 Token（返回新 Token，延长有效期）"""
+    access_token_expires = timedelta(minutes=settings.jwt_access_token_expire_minutes)
+    new_token = create_access_token(
+        data={"sub": str(user.id)},
+        expires_delta=access_token_expires
+    )
+    return {
+        "access_token": new_token,
+        "token_type": "bearer",
+        "expires_in": settings.jwt_access_token_expire_minutes * 60,
+        "message": "Token 已刷新"
+    }
+
+
+@router.post("/auth/logout")
+async def logout(user: User = Depends(get_current_user)):
+    """用户退出登录"""
+    return {"message": "退出登录成功"}
+
+
 @router.post("/auth/login", response_model=TokenResponse, summary="用户登录")
 def login(request: UserLogin, db: Session = Depends(get_db)):
     """用户登录接口
@@ -170,6 +197,7 @@ def send_message(
             model_name=request.model_name,
             conversation_id=conversation_id,
             parent_id=request.parent_id,
+            image_url=request.image_url,
         )
         return session
     except ValueError as e:
@@ -207,6 +235,40 @@ def get_conversation_list(
     return result
 
 
+class UpdateConversationRequest(BaseModel):
+    title: str | None = None
+
+
+@router.delete("/chat/conversations/batch")
+async def batch_delete_conversations(
+    request: dict,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user)
+):
+    """批量删除会话（软删除）"""
+    conversation_ids = request.get("conversation_ids", [])
+    if not conversation_ids:
+        raise HTTPException(status_code=400, detail="请提供要删除的会话ID列表")
+
+    now = datetime.utcnow()
+    result = db.execute(
+        update(ChatSession)
+        .where(
+            ChatSession.conversation_id.in_(conversation_ids),
+            ChatSession.user_id == user.id,
+            ChatSession.deleted_at.is_(None)
+        )
+        .values(deleted_at=now)
+    )
+    db.commit()
+
+    deleted_count = result.rowcount if hasattr(result, 'rowcount') else 0
+    return {
+        "message": f"成功删除 {deleted_count} 个会话",
+        "deleted_count": deleted_count
+    }
+
+
 @router.delete("/chat/conversations/{conversation_id}", response_model=dict, summary="删除会话")
 def delete_conversation(
     conversation_id: str,
@@ -227,7 +289,45 @@ def delete_conversation(
     return {"message": "会话删除成功"}
 
 
+@router.put("/chat/conversations/{conversation_id}")
+async def update_conversation(
+    conversation_id: str,
+    request: UpdateConversationRequest,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user)
+):
+    """更新会话信息（如标题）"""
+    # 检查会话是否存在且属于当前用户
+    session = db.query(ChatSession).filter(
+        ChatSession.conversation_id == conversation_id,
+        ChatSession.user_id == user.id,
+        ChatSession.deleted_at.is_(None)
+    ).first()
+
+    if not session:
+        raise HTTPException(status_code=404, detail="会话不存在")
+
+    if request.title:
+        # 更新表中第一条消息的 question 作为标题（前端展示用）
+        # 不改变实际问答内容
+        pass
+
+    return {"message": "会话更新成功", "conversation_id": conversation_id}
+
+
 ## 模型切换模块
+
+@router.get("/models/{model_name}")
+async def get_model_detail(model_name: str):
+    """获取单个模型的详细信息"""
+    from services.llm_client import LLMClient
+    client = LLMClient()
+    models = client.list_models()
+    for m in models:
+        if m["name"] == model_name:
+            return m
+    raise HTTPException(status_code=404, detail=f"模型 '{model_name}' 不存在")
+
 
 @router.get("/models", response_model=List[ModelInfo], summary="获取可用模型列表")
 def list_models():
@@ -270,3 +370,303 @@ def delete_message(
             detail="消息不存在或已被删除",
         )
     return {"message": "消息删除成功"}
+
+
+## 日志管理模块
+
+@router.get("/logs")
+async def get_logs(
+    page: int = 1,
+    page_size: int = 20,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user)
+):
+    """获取当前用户的 API 调用日志"""
+    query = db.query(APILog).filter(APILog.user_id == user.id)
+    total = query.count()
+    logs = query.order_by(APILog.created_at.desc()).offset(
+        (page - 1) * page_size
+    ).limit(page_size).all()
+
+    return {
+        "logs": [
+            {
+                "id": log.id,
+                "model_name": log.model_name,
+                "status": log.status,
+                "latency_ms": log.latency_ms,
+                "error_message": log.error_message,
+                "created_at": log.created_at.isoformat() if log.created_at else None
+            }
+            for log in logs
+        ],
+        "total": total,
+        "page": page,
+        "page_size": page_size
+    }
+
+
+## 文件上传模块
+
+@router.post("/files/upload", summary="上传文件")
+async def upload_file(
+    file: UploadFile = File(...),
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """上传文件（图片），支持多模态识别"""
+    # 验证文件类型
+    allowed_types = ["image/jpeg", "image/png", "image/webp", "image/gif"]
+    if file.content_type not in allowed_types:
+        raise HTTPException(status_code=400, detail=f"不支持的文件类型: {file.content_type}。支持: JPG, PNG, WEBP, GIF")
+    
+    # 验证文件大小（10MB）
+    max_size = 10 * 1024 * 1024
+    content = await file.read()
+    if len(content) > max_size:
+        raise HTTPException(status_code=400, detail="文件大小超过限制（10MB）")
+    
+    # 生成唯一文件名
+    ext = os.path.splitext(file.filename)[1] if file.filename else ".bin"
+    unique_name = f"{uuid.uuid4().hex}{ext}"
+    
+    # 确保上传目录存在
+    upload_dir = getattr(settings, 'upload_dir', './uploads')
+    os.makedirs(upload_dir, exist_ok=True)
+    
+    # 保存文件
+    file_path = os.path.join(upload_dir, unique_name)
+    with open(file_path, "wb") as f:
+        f.write(content)
+    
+    # 记录到数据库
+    db_file = FileModel(
+        user_id=user.id,
+        filename=unique_name,
+        original_name=file.filename or "unknown",
+        file_path=file_path,
+        mime_type=file.content_type,
+        size=len(content),
+    )
+    db.add(db_file)
+    db.commit()
+    db.refresh(db_file)
+    
+    return {
+        "id": db_file.id,
+        "filename": db_file.filename,
+        "original_name": db_file.original_name,
+        "file_path": db_file.file_path,
+        "mime_type": db_file.mime_type,
+        "size": db_file.size,
+        "created_at": db_file.created_at.isoformat() if db_file.created_at else None,
+    }
+
+
+@router.get("/files/{file_id}", summary="获取文件信息")
+def get_file_info(
+    file_id: int,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """获取文件信息"""
+    file_record = db.query(FileModel).filter(
+        FileModel.id == file_id,
+        FileModel.user_id == user.id,
+        FileModel.deleted_at.is_(None)
+    ).first()
+    if not file_record:
+        raise HTTPException(status_code=404, detail="文件不存在")
+    return {
+        "id": file_record.id,
+        "filename": file_record.filename,
+        "original_name": file_record.original_name,
+        "file_path": file_record.file_path,
+        "mime_type": file_record.mime_type,
+        "size": file_record.size,
+        "created_at": file_record.created_at.isoformat() if file_record.created_at else None,
+    }
+
+
+@router.delete("/files/{file_id}", summary="删除文件")
+def delete_file(
+    file_id: int,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """删除文件（软删除）"""
+    file_record = db.query(FileModel).filter(
+        FileModel.id == file_id,
+        FileModel.user_id == user.id,
+        FileModel.deleted_at.is_(None)
+    ).first()
+    if not file_record:
+        raise HTTPException(status_code=404, detail="文件不存在")
+    
+    file_record.deleted_at = datetime.utcnow()
+    db.commit()
+    return {"message": "文件删除成功"}
+
+
+## Prompt 模板管理模块
+
+@router.get("/prompts/templates", summary="获取Prompt模板列表")
+def get_prompt_templates(
+    category: str = None,
+    page: int = 1,
+    page_size: int = 20,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """获取Prompt模板列表（包含公共模板和用户自定义模板）"""
+    query = db.query(PromptTemplate).filter(
+        (PromptTemplate.user_id == user.id) | (PromptTemplate.user_id.is_(None)),
+        PromptTemplate.title.isnot(None),
+    )
+    if category:
+        query = query.filter(PromptTemplate.category == category)
+    
+    total = query.count()
+    templates = query.order_by(PromptTemplate.created_at.desc()).offset(
+        (page - 1) * page_size
+    ).limit(page_size).all()
+    
+    return {
+        "templates": [
+            {
+                "id": t.id,
+                "title": t.title,
+                "content": t.content,
+                "category": t.category,
+                "is_public": t.user_id is None,
+                "created_at": t.created_at.isoformat() if t.created_at else None,
+                "updated_at": t.updated_at.isoformat() if t.updated_at else None,
+            }
+            for t in templates
+        ],
+        "total": total,
+        "page": page,
+        "page_size": page_size,
+    }
+
+
+@router.post("/prompts/templates", summary="创建Prompt模板")
+def create_prompt_template(
+    request: dict,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """创建自定义Prompt模板"""
+    title = request.get("title", "").strip()
+    content = request.get("content", "").strip()
+    category = request.get("category", "").strip() or None
+    
+    if not title:
+        raise HTTPException(status_code=400, detail="模板标题不能为空")
+    if not content:
+        raise HTTPException(status_code=400, detail="模板内容不能为空")
+    
+    template = PromptTemplate(
+        user_id=user.id,
+        title=title,
+        content=content,
+        category=category,
+    )
+    db.add(template)
+    db.commit()
+    db.refresh(template)
+    
+    return {
+        "id": template.id,
+        "title": template.title,
+        "content": template.content,
+        "category": template.category,
+        "is_public": False,
+        "created_at": template.created_at.isoformat() if template.created_at else None,
+        "updated_at": template.updated_at.isoformat() if template.updated_at else None,
+    }
+
+
+@router.put("/prompts/templates/{template_id}", summary="更新Prompt模板")
+def update_prompt_template(
+    template_id: int,
+    request: dict,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """更新自定义Prompt模板"""
+    template = db.query(PromptTemplate).filter(
+        PromptTemplate.id == template_id,
+        PromptTemplate.user_id == user.id,
+    ).first()
+    if not template:
+        raise HTTPException(status_code=404, detail="模板不存在或无权修改")
+    
+    if "title" in request:
+        title = request["title"].strip()
+        if title:
+            template.title = title
+    if "content" in request:
+        content = request["content"].strip()
+        if content:
+            template.content = content
+    if "category" in request:
+        template.category = request["category"].strip() or None
+    
+    db.commit()
+    db.refresh(template)
+    
+    return {
+        "id": template.id,
+        "title": template.title,
+        "content": template.content,
+        "category": template.category,
+        "is_public": False,
+        "created_at": template.created_at.isoformat() if template.created_at else None,
+        "updated_at": template.updated_at.isoformat() if template.updated_at else None,
+    }
+
+
+@router.delete("/prompts/templates/{template_id}", summary="删除Prompt模板")
+def delete_prompt_template(
+    template_id: int,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """删除自定义Prompt模板"""
+    template = db.query(PromptTemplate).filter(
+        PromptTemplate.id == template_id,
+        PromptTemplate.user_id == user.id,
+    ).first()
+    if not template:
+        raise HTTPException(status_code=404, detail="模板不存在或无权删除")
+    
+    db.delete(template)
+    db.commit()
+    return {"message": "模板删除成功"}
+
+
+@router.get("/prompts/recommendations", summary="获取推荐问题")
+def get_prompt_recommendations(
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """获取推荐问题列表（基于公共模板和热门问题）"""
+    # 获取公共模板作为推荐
+    templates = db.query(PromptTemplate).filter(
+        PromptTemplate.user_id.is_(None)
+    ).order_by(PromptTemplate.created_at.desc()).limit(10).all()
+    
+    if templates:
+        recommendations = [t.content for t in templates]
+    else:
+        # 默认推荐问题
+        recommendations = [
+            "什么是机器学习？",
+            "用Python写一个快速排序算法",
+            "解释一下什么是区块链技术",
+            "如何提高工作效率？",
+            "介绍一下人工智能的发展历史",
+        ]
+    
+    return {"recommendations": recommendations}

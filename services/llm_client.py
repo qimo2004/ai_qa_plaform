@@ -27,15 +27,15 @@ class LLMClient:
                 "base_url": "",
                 "api_key": "",
             },
-            "deepseek-ai/DeepSeek-V4-Pro": {
-                "provider": "siliconflow",
-                "description": "硅基流动 - DeepSeek-V4-Pro 模型",
+            settings.siliconflow_model_name: {
+                "provider": "deepseek",
+                "description": f"DeepSeek 官方 - {settings.siliconflow_model_name} 模型",
                 "base_url": settings.siliconflow_base_url,
                 "api_key": settings.siliconflow_api_key,
             },
-            "ZhipuAI/GLM-5.2": {
+            settings.modelscope_model_name: {
                 "provider": "modelscope",
-                "description": "ModelScope - GLM-5.2 模型",
+                "description": f"ModelScope - {settings.modelscope_model_name} 模型",
                 "base_url": settings.modelscope_base_url,
                 "api_key": settings.modelscope_api_key,
             },
@@ -52,7 +52,7 @@ class LLMClient:
                 "name": name,
                 "provider": config["provider"],
                 "description": config["description"],
-                "enabled": bool(config["api_key"]),
+                "enabled": True if config["provider"] == "mock" else bool(config["api_key"]),
             }
             for name, config in self.available_models.items()
         ]
@@ -71,7 +71,7 @@ class LLMClient:
     def chat(
         self,
         question: str,
-        model_name: str = "mock",
+        model_name: str = settings.default_model,
         image_url: Optional[str] = None,
         history: Optional[List[Dict[str, str]]] = None,
     ) -> LLMResult:
@@ -145,8 +145,11 @@ class LLMClient:
         request_body = json.dumps(request_data, ensure_ascii=False)
 
         try:
+            # 规范化 base_url：移除尾部反斜杠、空格，避免重复 /chat/completions
+            base_url = model_config['base_url'].rstrip('\\').rstrip('/')
+            base_url = base_url.rstrip('/chat/completions').rstrip('/')
             response = requests.post(
-                f"{model_config['base_url']}/chat/completions",
+                f"{base_url}/chat/completions",
                 headers={
                     "Authorization": f"Bearer {model_config['api_key']}",
                     "Content-Type": "application/json",
@@ -154,38 +157,64 @@ class LLMClient:
                 json=request_data,
                 timeout=120,
             )
-            response.raise_for_status()
+
+            response_body = response.text
+            latency_ms = int((time.time() - start_time) * 1000)
+
+            if response.status_code != 200:
+                try:
+                    err_data = response.json()
+                    err_detail = err_data.get("message", err_data.get("error", response_body[:200]))
+                except Exception:
+                    err_detail = response_body[:200]
+                return LLMResult(
+                    answer=f"模型调用失败 ({response.status_code}): {err_detail}",
+                    latency_ms=latency_ms,
+                    status="failed",
+                    error_message=f"HTTP {response.status_code}: {err_detail}",
+                    request_body=request_body,
+                    response_body=response_body,
+                )
+
             data = response.json()
 
-            response_body = json.dumps(data, ensure_ascii=False)
-
-            if "choices" in data and data["choices"]:
+            if data.get("choices") and len(data["choices"]) > 0:
                 answer = data["choices"][0]["message"]["content"]
+            elif data.get("message"):
+                answer = data["message"]
             else:
-                answer = data.get("message", "模型未返回有效回答")
+                answer = f"模型未返回有效回答 (响应: {response_body[:100]})"
 
-            latency_ms = int((time.time() - start_time) * 1000)
             return LLMResult(
                 answer=answer,
                 latency_ms=latency_ms,
-                status="success",
+                status="success" if answer else "failed",
                 request_body=request_body,
-                response_body=response_body,
+                response_body=json.dumps(data, ensure_ascii=False),
             )
         except requests.exceptions.RequestException as exc:
             latency_ms = int((time.time() - start_time) * 1000)
+            err_msg = str(exc)
+            response_text = getattr(exc.response, 'text', '') if hasattr(exc, 'response') else ''
+            if response_text:
+                try:
+                    err_data = json.loads(response_text)
+                    err_detail = err_data.get("message", err_data.get("error", response_text[:200]))
+                except Exception:
+                    err_detail = response_text[:200]
+                err_msg = f"{err_msg} - {err_detail}"
             return LLMResult(
-                answer="模型调用失败，请稍后重试。",
+                answer=f"模型调用失败: {err_msg[:150]}",
                 latency_ms=latency_ms,
                 status="failed",
-                error_message=str(exc),
+                error_message=err_msg,
                 request_body=request_body,
-                response_body="",
+                response_body=response_text,
             )
         except Exception as exc:
             latency_ms = int((time.time() - start_time) * 1000)
             return LLMResult(
-                answer="服务内部错误，请稍后重试。",
+                answer=f"服务内部错误: {str(exc)[:150]}",
                 latency_ms=latency_ms,
                 status="failed",
                 error_message=str(exc),
