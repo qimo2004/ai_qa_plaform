@@ -248,3 +248,83 @@
 .ai-message .message-content pre.code-block:not(:has(.code-block-header)) code {
   padding: 12px 16px;
 }
+
+/* ---- 用户问题操作按钮 ---- */
+.user-question-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  max-width: 100%;
+}
+
+.user-question-row .message-content {
+  flex-shrink: 0;
+}
+
+.message-actions {
+  display: flex;
+  gap: 4px;
+  align-items: center;
+  flex-shrink: 0;
+  padding-top: 8px;
+}
+
+.msg-action-btn {
+  width: 28px;
+  height: 28px;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+  background: var(--bg-card);
+  color: var(--text-muted);
+  font-size: 14px;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: all 0.15s;
+  line-height: 1;
+}
+
+.msg-action-btn:hover {
+  border-color: var(--primary);
+  color: var(--primary);
+  background: var(--primary-light);
+}
+
+.msg-action-btn.delete-btn:hover {
+  border-color: #e74c3c;
+  color: #e74c3c;
+  background: rgba(231, 76, 60, 0.06);
+}
+
+/* ---- 版本分页 ---- */
+.version-tabs {
+  display: flex;
+  gap: 4px;
+  margin-bottom: 8px;
+  padding-left: 2px;
+}
+
+.version-tab {
+  padding: 3px 12px;
+  border: 1px solid var(--border-color);
+  border-radius: 12px;
+  font-size: 12px;
+  cursor: pointer;
+  background: var(--bg-card);
+  color: var(--text-secondary);
+  transition: all 0.15s;
+  line-height: 1.4;
+}
+
+.version-tab.active {
+  border-color: var(--primary);
+  color: var(--primary);
+  background: var(--primary-light);
+  font-weight: 500;
+}
+
+.version-tab:hover:not(.active) {
+  border-color: var(--primary);
+  color: var(--primary);
+}

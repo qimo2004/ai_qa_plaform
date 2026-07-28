@@ -198,12 +198,18 @@ def send_message(
             conversation_id=conversation_id,
             parent_id=request.parent_id,
             image_url=request.image_url,
+            template_id=request.template_id,
         )
         return session
     except ValueError as e:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=str(e),
+        )
+    except Exception as e:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"消息处理失败: {str(e)}",
         )
 
 
@@ -430,8 +436,8 @@ async def upload_file(
     ext = os.path.splitext(file.filename)[1] if file.filename else ".bin"
     unique_name = f"{uuid.uuid4().hex}{ext}"
     
-    # 确保上传目录存在
-    upload_dir = getattr(settings, 'upload_dir', './uploads')
+    # 确保上传目录存在（使用绝对路径）
+    upload_dir = os.path.abspath(getattr(settings, 'upload_dir', './uploads'))
     os.makedirs(upload_dir, exist_ok=True)
     
     # 保存文件
@@ -512,7 +518,6 @@ def delete_file(
 
 @router.get("/prompts/templates", summary="获取Prompt模板列表")
 def get_prompt_templates(
-    category: str = None,
     page: int = 1,
     page_size: int = 20,
     user: User = Depends(get_current_user),
@@ -523,8 +528,6 @@ def get_prompt_templates(
         (PromptTemplate.user_id == user.id) | (PromptTemplate.user_id.is_(None)),
         PromptTemplate.title.isnot(None),
     )
-    if category:
-        query = query.filter(PromptTemplate.category == category)
     
     total = query.count()
     templates = query.order_by(PromptTemplate.created_at.desc()).offset(
@@ -537,7 +540,6 @@ def get_prompt_templates(
                 "id": t.id,
                 "title": t.title,
                 "content": t.content,
-                "category": t.category,
                 "is_public": t.user_id is None,
                 "created_at": t.created_at.isoformat() if t.created_at else None,
                 "updated_at": t.updated_at.isoformat() if t.updated_at else None,
@@ -559,7 +561,6 @@ def create_prompt_template(
     """创建自定义Prompt模板"""
     title = request.get("title", "").strip()
     content = request.get("content", "").strip()
-    category = request.get("category", "").strip() or None
     
     if not title:
         raise HTTPException(status_code=400, detail="模板标题不能为空")
@@ -570,7 +571,6 @@ def create_prompt_template(
         user_id=user.id,
         title=title,
         content=content,
-        category=category,
     )
     db.add(template)
     db.commit()
@@ -580,7 +580,6 @@ def create_prompt_template(
         "id": template.id,
         "title": template.title,
         "content": template.content,
-        "category": template.category,
         "is_public": False,
         "created_at": template.created_at.isoformat() if template.created_at else None,
         "updated_at": template.updated_at.isoformat() if template.updated_at else None,
@@ -610,8 +609,6 @@ def update_prompt_template(
         content = request["content"].strip()
         if content:
             template.content = content
-    if "category" in request:
-        template.category = request["category"].strip() or None
     
     db.commit()
     db.refresh(template)
@@ -620,7 +617,6 @@ def update_prompt_template(
         "id": template.id,
         "title": template.title,
         "content": template.content,
-        "category": template.category,
         "is_public": False,
         "created_at": template.created_at.isoformat() if template.created_at else None,
         "updated_at": template.updated_at.isoformat() if template.updated_at else None,
@@ -648,25 +644,72 @@ def delete_prompt_template(
 
 @router.get("/prompts/recommendations", summary="获取推荐问题")
 def get_prompt_recommendations(
+    conversation_id: str = None,
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    """获取推荐问题列表（基于公共模板和热门问题）"""
-    # 获取公共模板作为推荐
-    templates = db.query(PromptTemplate).filter(
-        PromptTemplate.user_id.is_(None)
-    ).order_by(PromptTemplate.created_at.desc()).limit(10).all()
-    
-    if templates:
-        recommendations = [t.content for t in templates]
+    """获取推荐问题列表
+
+    如果提供了conversation_id且有历史对话，基于上下文生成推荐；
+    否则生成通用推荐问题。使用大模型动态生成，失败时返回默认问题。
+    """
+    import re
+    from services.chat_service import ChatService
+
+    # 构建 LLM 提示
+    history_context = ""
+    if conversation_id:
+        # 获取历史对话
+        history_records = db.query(ChatSession).filter(
+            ChatSession.conversation_id == conversation_id,
+            ChatSession.user_id == user.id,
+            ChatSession.deleted_at.is_(None),
+            ChatSession.question != "",
+        ).order_by(ChatSession.created_at.asc()).limit(10).all()
+        if history_records:
+            parts = []
+            for r in history_records:
+                parts.append(f"用户: {r.question}")
+                if r.answer:
+                    parts.append(f"AI: {r.answer[:200]}")
+            history_context = "\n".join(parts)
+
+    if history_context:
+        prompt = f"""基于以下对话历史，生成5个相关的推荐问题，让用户继续提问。
+对话历史：
+{history_context}
+
+请直接输出5个问题，每行一个，不要编号，不要多余文字。"""
     else:
-        # 默认推荐问题
-        recommendations = [
+        prompt = """生成5个通用且有趣的问答推荐问题，涵盖不同领域（技术、生活、学习等）。
+请直接输出5个问题，每行一个，不要编号，不要多余文字。"""
+
+    try:
+        # 使用默认模型（非mock时）生成推荐
+        model_name = settings.default_model
+        if model_name == "mock" and settings.siliconflow_api_key:
+            model_name = settings.siliconflow_model_name
+        elif model_name == "mock" and settings.modelscope_api_key:
+            model_name = settings.modelscope_model_name
+
+        if model_name != "mock":
+            client = LLMClient()
+            result = client.chat(question=prompt, model_name=model_name)
+            if result.status == "success" and result.answer:
+                lines = [l.strip().strip('"').strip('-').strip('0123456789.').strip() for l in result.answer.split('\n') if l.strip()]
+                recommendations = [l for l in lines if len(l) > 5][:5]
+                if recommendations:
+                    return {"recommendations": recommendations}
+    except Exception:
+        pass
+
+    # 回退：默认推荐问题
+    return {
+        "recommendations": [
             "什么是机器学习？",
             "用Python写一个快速排序算法",
             "解释一下什么是区块链技术",
             "如何提高工作效率？",
             "介绍一下人工智能的发展历史",
         ]
-    
-    return {"recommendations": recommendations}
+    }

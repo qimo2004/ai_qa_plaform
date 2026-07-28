@@ -42,6 +42,7 @@ class ChatMessageRequest(BaseModel):
     conversation_id: Optional[str] = Field(None, max_length=36, description="会话UUID，为空则创建新会话")
     parent_id: Optional[int] = Field(None, description="上一条问答ID，用于构建上下文链")
     image_url: Optional[str] = Field(None, max_length=500, description="图片路径，用于多模态识别")
+    template_id: Optional[int] = Field(None, description="Prompt 模板ID，用于设定AI回答风格")
 
 #消息响应
 class ChatMessageResponse(BaseModel):
@@ -102,14 +103,12 @@ class FileUploadResponse(BaseModel):
 class PromptTemplateCreateRequest(BaseModel):
     title: str = Field(..., min_length=1, max_length=100, description="模板标题")
     content: str = Field(..., min_length=1, description="模板内容")
-    category: Optional[str] = Field(None, max_length=50, description="分类")
 
 #Prompt模板响应
 class PromptTemplateResponse(BaseModel):
     id: int = Field(..., description="模板ID")
     title: str = Field(..., description="模板标题")
     content: str = Field(..., description="模板内容")
-    category: Optional[str] = Field(None, description="分类")
     is_public: bool = Field(..., description="是否为公共模板")
     created_at: datetime = Field(..., description="创建时间")
 

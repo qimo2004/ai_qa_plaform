@@ -28,7 +28,6 @@ export default function History() {
   useEffect(() => { loadData(1); }, []);
 
   const handleDelete = async (convId: string) => {
-    if (!confirm('确定要删除此会话吗？')) return;
     try {
       await historyApi.deleteConversation(convId);
       loadData(page);
@@ -37,7 +36,6 @@ export default function History() {
 
   const handleBatchDelete = async () => {
     if (selected.size === 0) return;
-    if (!confirm(`确定要删除选中的 ${selected.size} 个会话吗？`)) return;
     try {
       await historyApi.batchDeleteConversations(Array.from(selected));
     } catch {

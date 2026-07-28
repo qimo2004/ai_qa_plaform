@@ -37,6 +37,7 @@ export interface SendMessageRequest {
   model_name?: string;
   parent_id?: number | null;
   image_url?: string;
+  template_id?: number;
 }
 
 export interface Conversation {
@@ -79,7 +80,6 @@ export interface PromptTemplate {
   id: number;
   title: string;
   content: string;
-  category: string | null;
   is_public: boolean;
   created_at: string;
   updated_at: string;

@@ -120,6 +120,11 @@
 .prompts-textarea {
   resize: vertical;
   min-height: 80px;
+  transition: height 0.2s ease, min-height 0.2s ease;
+}
+
+.prompts-textarea:focus {
+  min-height: 240px;
 }
 
 .prompts-form-actions {

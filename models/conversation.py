@@ -1,6 +1,7 @@
 from datetime import datetime
 
 from sqlalchemy import Column, DateTime, ForeignKey, Integer, String, Text
+from sqlalchemy.dialects.mysql import LONGTEXT
 from sqlalchemy.orm import relationship
 
 from database.session import Base
@@ -54,9 +55,9 @@ class APILog(Base):
     model_name = Column(String(100), nullable=False, comment="调用的模型名称")
     status = Column(String(20), nullable=False, comment="调用状态（success/failed）")
     latency_ms = Column(Integer, default=0, comment="延迟时间（毫秒）")
-    request_body = Column(Text, nullable=True, comment="请求体内容")
-    response_body = Column(Text, nullable=True, comment="响应体内容")
-    error_message = Column(Text, default="", comment="错误信息")
+    request_body = Column(LONGTEXT, nullable=True, comment="请求体内容")
+    response_body = Column(LONGTEXT, nullable=True, comment="响应体内容")
+    error_message = Column(LONGTEXT, default="", comment="错误信息")
     created_at = Column(DateTime, default=datetime.now, comment="创建时间")
 
     user = relationship("User", back_populates="logs")

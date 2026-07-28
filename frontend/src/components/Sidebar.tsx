@@ -33,7 +33,6 @@ export default function Sidebar() {
 
   const handleDelete = async (e: React.MouseEvent, convId: string) => {
     e.stopPropagation();
-    if (!confirm('确定要删除此会话吗？')) return;
     try {
       await historyApi.deleteConversation(convId);
       setConversations((prev) => prev.filter((c) => c.conversation_id !== convId));

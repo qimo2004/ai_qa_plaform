@@ -1,4 +1,7 @@
+import base64
 import json
+import mimetypes
+import os
 import time
 from dataclasses import dataclass
 from typing import Dict, List, Optional
@@ -68,12 +71,49 @@ class LLMClient:
         """
         return self.available_models.get(model_name)
 
+    def _resolve_image_url(self, image_url: str) -> str:
+        """将图片路径解析为模型 API 可识别的 URL
+
+        如果是本地路径（/uploads/），读取文件并转为 base64 data URL。
+        如果是完整 URL，直接返回。
+        """
+        if image_url.startswith(('http://', 'https://')):
+            # 已经是完整 URL，直接使用（生产环境）
+            return image_url
+
+        if image_url.startswith('data:'):
+            # 已经是 base64 格式
+            return image_url
+
+        # 本地文件路径 -> base64
+        # 将 /uploads/filename.png 映射到 upload_dir/filename.png
+        filename = image_url.rstrip('/').split('/')[-1]
+        upload_dir = os.path.abspath(settings.upload_dir)
+        local_path = os.path.join(upload_dir, filename)
+
+        if not os.path.isfile(local_path):
+            return image_url
+
+        mime_type, _ = mimetypes.guess_type(local_path)
+        if not mime_type:
+            mime_type = 'image/png'
+
+        try:
+            with open(local_path, 'rb') as f:
+                b64_data = base64.b64encode(f.read()).decode('utf-8')
+        except (IOError, OSError) as e:
+            # 如果文件读取失败，使用原始 URL（模型 API 可能会拒绝）
+            return image_url
+
+        return f"data:{mime_type};base64,{b64_data}"
+
     def chat(
         self,
         question: str,
         model_name: str = settings.default_model,
         image_url: Optional[str] = None,
         history: Optional[List[Dict[str, str]]] = None,
+        system_prompt: Optional[str] = None,
     ) -> LLMResult:
         """调用大模型进行对话
 
@@ -119,16 +159,21 @@ class LLMClient:
 
         messages: List[Dict[str, str]] = []
 
+        if system_prompt:
+            messages.append({"role": "system", "content": system_prompt})
+
         if history:
             messages.extend(history)
 
         if image_url:
+            # 本地路径转 base64，使模型 API 可以识别
+            final_image_url = self._resolve_image_url(image_url)
             messages.append(
                 {
                     "role": "user",
                     "content": [
                         {"type": "text", "text": question},
-                        {"type": "image_url", "image_url": {"url": image_url}},
+                        {"type": "image_url", "image_url": {"url": final_image_url}},
                     ],
                 }
             )
@@ -178,12 +223,39 @@ class LLMClient:
 
             data = response.json()
 
-            if data.get("choices") and len(data["choices"]) > 0:
-                answer = data["choices"][0]["message"]["content"]
+            # 检查模型 API 返回错误
+            if data.get("error"):
+                err_msg = data["error"].get("message", str(data["error"]))
+                return LLMResult(
+                    answer=f"模型返回错误: {err_msg[:200]}",
+                    latency_ms=latency_ms,
+                    status="failed",
+                    error_message=err_msg,
+                    request_body=request_body,
+                    response_body=response_body,
+                )
+
+            # 尝试从 choices 中提取内容
+            choices = data.get("choices")
+            if choices and len(choices) > 0:
+                choice = choices[0]
+                # 检查 finish_reason 是否正常
+                finish_reason = choice.get("finish_reason", "")
+                delta = choice.get("delta", {})
+                message = choice.get("message", delta)
+                answer = message.get("content", "")
+                if not answer and message.get("tool_calls"):
+                    answer = f"[工具调用: {message['tool_calls']}]"
+                if finish_reason and finish_reason not in ("stop", ""):
+                    if not answer:
+                        answer = f"模型结束原因: {finish_reason}"
             elif data.get("message"):
                 answer = data["message"]
+            elif data.get("output"):
+                output = data["output"]
+                answer = output.get("text", "") if isinstance(output, dict) else str(output)
             else:
-                answer = f"模型未返回有效回答 (响应: {response_body[:100]})"
+                answer = f"模型未返回有效回答 (响应: {response_body[:200]})"
 
             return LLMResult(
                 answer=answer,

@@ -5,7 +5,7 @@ from sqlalchemy import and_
 from sqlalchemy.orm import Session
 
 from core.config import settings
-from models.conversation import APILog, ChatSession, User
+from models.conversation import APILog, ChatSession, PromptTemplate, User
 from services.llm_client import LLMClient
 
 
@@ -23,6 +23,7 @@ class ChatService:
         conversation_id: Optional[str] = None,
         parent_id: Optional[int] = None,
         image_url: Optional[str] = None,
+        template_id: Optional[int] = None,
     ) -> ChatSession:
         user = db.get(User, user_id)
         if not user:
@@ -34,11 +35,22 @@ class ChatService:
 
         history = self._build_history_context(db, user_id, conversation_id)
 
+        # 如果传入了模板ID，获取模板内容作为系统提示词
+        system_prompt = None
+        if template_id:
+            template = db.query(PromptTemplate).filter(
+                PromptTemplate.id == template_id,
+                (PromptTemplate.user_id == user_id) | (PromptTemplate.user_id.is_(None)),
+            ).first()
+            if template and template.content:
+                system_prompt = template.content
+
         result = self.llm_client.chat(
             question=question,
             model_name=model_name,
             image_url=image_url,
             history=history,
+            system_prompt=system_prompt,
         )
 
         session = ChatSession(
@@ -88,6 +100,9 @@ class ChatService:
 
         messages: List[Dict[str, str]] = []
         for record in history:
+            # 跳过占位记录（question为空字符）
+            if not record.question:
+                continue
             messages.append({"role": "user", "content": record.question})
             if record.answer:
                 messages.append({"role": "assistant", "content": record.answer})
